@@ -1918,6 +1918,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   var EXTERNAL_TOOL_URL = "https://claude.ai/artifact/TfYdstJyqdtC2vuj88Ji2L";
   // 주택관리는 이 대시보드가 아니라 별도 아티팩트에서 굴린다. 데이터는 안 가져오고 길만 열어 둔다.
   var HOUSING_TOOL_URL = "https://claude.ai/artifact/SqVFyGxyuvAtsGK3K9AvK9";
+  // 사업장별 자동이체(월별 출금 · 지출결의서 체크)도 별도 아티팩트. 길만 열어 둔다.
+  var AUTOPAY_TOOL_URL = "https://claude.ai/artifact/Mcgha9bcBsRjEgBvv3Af3V";
   // 사이드바는 대리님이 업무를 나누는 단위(학원·수강생 / 매출·회계 / 경매·컨설팅 / 블로그·마케팅 / 시스템)로 묶는다.
   // short 는 위쪽 가로 메뉴바에서 쓰는 짧은 이름. 휴대폰 서랍 메뉴에서는 label 을 그대로 쓴다.
   var VIEWS = [
@@ -1927,6 +1929,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     { id: "bank", label: "은행 거래내역 · 회계", short: "은행·회계", icon: iconLedger, section: "💰 매출 · 회계" },
     { id: "fundDaily", label: "자금일보 복사용 게시판", short: "자금일보", icon: iconLedger, section: "💰 매출 · 회계" },
     { id: "cashReceipt", label: "현금영수증 게시판", short: "현금영수증", icon: iconLedger, section: "💰 매출 · 회계" },
+    { id: "autopay", label: "사업장별 자동이체 ↗", short: "자동이체 ↗", icon: iconLedger, section: "💰 매출 · 회계", external: AUTOPAY_TOOL_URL },
     { id: "auctions", label: "경매·컨설팅·대출상담", short: "경매·컨설팅", icon: iconGavel, section: "🏛 경매 · 컨설팅" },
     { id: "marketAuction", label: "데일리 경매분석", short: "데일리 경매분석", icon: iconChart, section: "🏛 경매 · 컨설팅" },
     { id: "loanConsultants", label: "대출상담사 DB", short: "대출상담사", icon: iconUsers, section: "🏛 경매 · 컨설팅" },
@@ -2161,6 +2164,9 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   // KPI 매출·순이익·홈 순이익에서는 둘 다 뺀다(2026-09-16 대리님 결정). 은행 잔액·거래 건수 자체는 그대로 둔다.
   function isReimburseDeposit(t) { return !!t && t.category === "reimburse" && t.deposit > 0; }
   function isAdvanceSpend(t) { return !!t && t.expenseCategory === "edu_advance" && t.withdrawal > 0; }
+  // 결제취소(v109, 2026-11-30 대리님 지시): 카드·계좌 결제를 취소해 되돌아온 입금. 매출이 아니라 같은 출금을 상계하는 돈이다.
+  // KPI 매출·홈 매출 입금에서는 빼고, 순이익에는 출금을 줄이는 쪽(+)으로 넣는다(결국 통장 입금 − 출금 그대로).
+  function isCancelDeposit(t) { return !!t && t.category === "cancel" && t.deposit > 0; }
   function settlementStats() {
     var map = {};
     state.transactions.forEach(function (t) {
@@ -5626,7 +5632,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     var activeLoans = state.loans.filter(function (l) {
       return l.stage !== "대출완료" && (l.createdAt || l.updatedAt || "").slice(0, 7) === mk;
     });
-    var bankMonth = monthlyBankStats()[mk] || { deposit: 0, withdrawal: 0, count: 0, tuition: 0, consulting: 0, capital: 0, general: 0, adSpend: 0, reimburse: 0, advance: 0 };
+    var bankMonth = monthlyBankStats()[mk] || { deposit: 0, withdrawal: 0, count: 0, tuition: 0, consulting: 0, capital: 0, general: 0, adSpend: 0, reimburse: 0, advance: 0, cancel: 0 };
 
     return {
       month: mk, newStudents: newStudentsCount, revenue: revenue,
@@ -5809,7 +5815,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       { label: "미수금", value: won(kpi.unpaidTotal) + " <span class=\"meta\">(" + kpi.unpaidCount + "건)</span>", tone: kpi.unpaidCount ? "warn" : "" },
       { label: monthLabel(mk) + " 입금 / 출금", value: won(kpi.bankMonth.deposit) + " / " + won(kpi.bankMonth.withdrawal) },
       { label: monthLabel(mk) + " 광고비", value: won(kpi.bankMonth.adSpend) }
-    ], [gotoBtn("bank", "은행 거래내역"), gotoBtn("students", "매출 실적")]);
+    ], [gotoBtn("bank", "은행 거래내역"), gotoBtn("students", "매출 실적"),
+        '<a class="btn btn-ghost btn-sm" href="' + esc(AUTOPAY_TOOL_URL) + '" target="_blank" rel="noopener">사업장별 자동이체 ↗</a>']);
 
     html += hubCardHtml("🏛", "경매 · 컨설팅", [
       { label: "진행중 경매·컨설팅", value: kpi.activeAuctions + "건" },
@@ -5887,10 +5894,11 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   }
   function inRange(d, a, b) { return !!d && d >= a && d <= b; }
   function computeKpiValues(from, to) {
-    var dep = 0, wd = 0, tuitionCount = 0, consulting = 0, advance = 0, reimburse = 0;
+    var dep = 0, wd = 0, tuitionCount = 0, consulting = 0, advance = 0, reimburse = 0, cancel = 0;
     state.transactions.forEach(function (t) {
       if (!inRange(t.date, from, to)) return;
       if (isReimburseDeposit(t)) reimburse += Number(t.deposit) || 0;
+      else if (isCancelDeposit(t)) cancel += Number(t.deposit) || 0;
       else dep += Number(t.deposit) || 0;
       if (isAdvanceSpend(t)) advance += Number(t.withdrawal) || 0;
       else wd += Number(t.withdrawal) || 0;
@@ -5912,7 +5920,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       // 대납 정산은 매출에서 빼되 순이익에는 차액만 넣는다. 회식엔 대리님·대표님 몫이 늘 섞여 있어
       // 회수액이 결제액보다 작은 게 정상이고(2026-09-16 대리님), 그 차액이 곧 회사 식대(복리후생비)다.
       // 반대로 더 걷혔으면 잡이익. 결국 순이익 = 통장 입금 − 통장 출금 그대로다.
-      profit: { value: dep - wd + (reimburse - advance), meta: "입금 " + won(dep) + " − 출금 " + won(wd) +
+      profit: { value: dep - wd + cancel + (reimburse - advance), meta: "입금 " + won(dep) + " − 출금 " + won(wd) + (cancel > 0 ? " + 결제취소 " + won(cancel) : "") +
         (advance > reimburse ? " − 회식 회사몫 " + won(advance - reimburse) : (reimburse > advance ? " + 정산 초과 " + won(reimburse - advance) : "")) },
       inquiry: { value: dbEntries.length, meta: dbEntries.length ? dbEntries.slice(0, 4).map(dbDisplayName).join(", ") + (dbEntries.length > 4 ? " 외" : "") : "DB 신규 등록 없음" },
       paid: { value: tuitionCount, meta: "수강료 입금 건수" },
@@ -6168,6 +6176,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       html += '<div class="list-row"><span class="txt">컨설팅입금</span><span class="meta">' + won(kpi.bankMonth.consulting) + "</span></div>";
       html += '<div class="list-row"><span class="txt">출자금</span><span class="meta">' + won(kpi.bankMonth.capital) + "</span></div>";
       html += '<div class="list-row"><span class="txt">일반입금 · 기타</span><span class="meta">' + won(kpi.bankMonth.general) + "</span></div>";
+      if ((kpi.bankMonth.cancel || 0) > 0) html += '<div class="list-row"><span class="txt">결제취소 (매출 제외 · 출금 상계)</span><span class="meta">' + won(kpi.bankMonth.cancel) + "</span></div>";
       if (kpi.bankMonth.reimburse > 0 || kpi.bankMonth.advance > 0) html += '<div class="list-row"><span class="txt">수강생 대납 정산 (매출 제외 · 차액만 순이익 반영)</span><span class="meta">대납 ' + won(kpi.bankMonth.advance) + " → 회수 " + won(kpi.bankMonth.reimburse) + (kpi.bankMonth.advance > kpi.bankMonth.reimburse ? " · 회사몫 " + won(kpi.bankMonth.advance - kpi.bankMonth.reimburse) : "") + "</span></div>";
       html += '<div class="list-row"><span class="txt">광고비</span><span class="meta">' + won(kpi.bankMonth.adSpend) + "</span></div>";
     }
@@ -12229,7 +12238,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     var map = {};
     state.transactions.forEach(function (t) {
       var mk = t.date.slice(0, 7);
-      if (!map[mk]) map[mk] = { deposit: 0, withdrawal: 0, count: 0, tuition: 0, consulting: 0, capital: 0, general: 0, adSpend: 0, reimburse: 0, advance: 0 };
+      if (!map[mk]) map[mk] = { deposit: 0, withdrawal: 0, count: 0, tuition: 0, consulting: 0, capital: 0, general: 0, adSpend: 0, reimburse: 0, advance: 0, cancel: 0 };
       map[mk].deposit += t.deposit;
       map[mk].withdrawal += t.withdrawal;
       map[mk].count++;
@@ -12238,6 +12247,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       if (t.category === "capital") map[mk].capital += t.deposit;
       if (t.category === "general") map[mk].general += t.deposit;
       if (isReimburseDeposit(t)) map[mk].reimburse += t.deposit;
+      if (isCancelDeposit(t)) map[mk].cancel += t.deposit;
       if (isAdvanceSpend(t)) map[mk].advance += t.withdrawal;
       if (isAdSpend(t)) map[mk].adSpend += t.withdrawal;
     });
@@ -12650,6 +12660,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       extra += '<div class="row"><span class="l">컨설팅입금</span><span>' + won(st.consulting) + "</span></div>";
       extra += '<div class="row"><span class="l">출자금</span><span>' + won(st.capital) + "</span></div>";
       if ((st.reimburse || 0) > 0) extra += '<div class="row"><span class="l">정산입금</span><span>' + won(st.reimburse) + "</span></div>";
+      if ((st.cancel || 0) > 0) extra += '<div class="row"><span class="l">결제취소</span><span>' + won(st.cancel) + "</span></div>";
       extra += "</div>";
     });
     extra += "</div>";
@@ -12673,7 +12684,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     });
     extra += "</div>";
     extra += '<div class="filter-bar">';
-    [["all", "전체 상태"], ["confirmed", "수강료 확정"], ["consulting", "컨설팅입금"], ["capital", "출자금"], ["pending", "미확정 입금"], ["general", "일반입금"], ["reimburse", "정산입금(대납)"], ["cashReceiptPending", "⚠ 현금영수증 미발행"]].forEach(function (p) {
+    [["all", "전체 상태"], ["confirmed", "수강료 확정"], ["consulting", "컨설팅입금"], ["capital", "출자금"], ["pending", "미확정 입금"], ["general", "일반입금"], ["reimburse", "정산입금(대납)"], ["cancel", "결제취소"], ["cashReceiptPending", "⚠ 현금영수증 미발행"]].forEach(function (p) {
       extra += '<button class="filter-chip" data-status-filter="' + p[0] + '" aria-pressed="' + (bankFilterStatus === p[0]) + '">' + p[1] + "</button>";
     });
     extra += '<button class="btn btn-danger-ghost btn-sm" id="resetTxBtn" style="margin-left:auto">거래내역 전체 삭제</button>';
@@ -12690,6 +12701,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         if (bankFilterStatus === "pending" && !(t.deposit > 0 && !t.category)) return false;
         if (bankFilterStatus === "general" && t.category !== "general") return false;
         if (bankFilterStatus === "reimburse" && t.category !== "reimburse") return false;
+        if (bankFilterStatus === "cancel" && t.category !== "cancel") return false;
         if (bankFilterStatus === "cashReceiptPending" && !(t.category === "tuition" && t.studentId && !t.cardPayment && !t.cashReceiptIssued)) return false;
       }
       if (bankSearchNeedle) {
@@ -12932,6 +12944,14 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         saveState(); toast("정산입금(대납 회수)으로 표시했습니다. 매출에서 빠집니다."); render();
       });
     });
+    Array.prototype.forEach.call(main.querySelectorAll("[data-mark-cancel]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var t = state.transactions.find(function (x) { return x.id === btn.getAttribute("data-mark-cancel"); });
+        if (!t) return;
+        t.category = "cancel"; t.studentId = null;
+        saveState(); toast("결제취소로 표시했습니다. 매출에서 빠지고 출금과 상계됩니다."); render();
+      });
+    });
     Array.prototype.forEach.call(main.querySelectorAll("[data-undo-tx]"), function (btn) {
       btn.addEventListener("click", function () {
         var t = state.transactions.find(function (x) { return x.id === btn.getAttribute("data-undo-tx"); });
@@ -13152,6 +13172,9 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (t.category === "general") {
       return pill("일반입금", "neutral") + ' <button class="btn btn-ghost btn-sm" data-undo-tx="' + t.id + '">되돌리기</button>';
     }
+    if (t.category === "cancel") {
+      return pill("결제취소", "neutral") + ' <span class="meta">매출 제외 · 출금 상계</span> <button class="btn btn-ghost btn-sm" data-undo-tx="' + t.id + '">되돌리기</button>';
+    }
     if (t.category === "reimburse") {
       return pill("정산입금(대납 회수)", "neutral") + ' <span class="meta">매출 제외</span> <button class="btn btn-ghost btn-sm" data-undo-tx="' + t.id + '">되돌리기</button>';
     }
@@ -13171,7 +13194,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       ' <button class="btn btn-ghost btn-sm" data-mark-consulting="' + t.id + '">컨설팅입금</button>' +
       ' <button class="btn btn-ghost btn-sm" data-mark-capital="' + t.id + '">출자금</button>' +
       ' <button class="btn btn-ghost btn-sm" data-mark-general="' + t.id + '">일반입금</button>' +
-      ' <button class="btn btn-ghost btn-sm" data-mark-reimburse="' + t.id + '" title="회사카드 대납을 수강생이 돌려준 돈 (매출 제외)">정산입금</button><br>' +
+      ' <button class="btn btn-ghost btn-sm" data-mark-reimburse="' + t.id + '" title="회사카드 대납을 수강생이 돌려준 돈 (매출 제외)">정산입금</button>' +
+      ' <button class="btn btn-ghost btn-sm" data-mark-cancel="' + t.id + '" title="카드·계좌 결제를 취소해 되돌아온 돈 (매출 제외, 출금과 상계)">결제취소</button><br>' +
       ' <input type="text" class="inline-select" data-new-student-name="' + t.id + '" placeholder="목록에 없으면 새 수강생 이름" style="max-width:150px;margin-top:6px">' +
       ' <span style="display:inline-flex;gap:8px;flex-wrap:wrap;margin-left:4px">' + STUDENT_DB_COURSE_KEYS.map(function (k) {
         return '<label style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:400;color:var(--ink-soft)"><input type="checkbox" data-new-student-course="' + k + '" data-tx-id="' + t.id + '"> ' + STUDENT_DB_COURSE_LABELS[k] + "</label>";
@@ -13684,7 +13708,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   // 목록은 글자만 열두 줄이면 어디가 어딘지 안 잡힌다. 앞에 그림 하나, 뒤에 지금 숫자,
   // 가운데는 분류로 끊어 준다 — 셋 다 '무엇을 누를지' 고르는 데 쓰인다.
   var RAIL_ICON = {
-    studentDb: "👥", students: "💳", bank: "🏦", fundDaily: "📋", cashReceipt: "🧾", auctions: "⚖️", marketAuction: "📈",
+    studentDb: "👥", students: "💳", bank: "🏦", fundDaily: "📋", cashReceipt: "🧾", autopay: "🔁", auctions: "⚖️", marketAuction: "📈",
     loanConsultants: "🤝", caselaw: "📜", auctionMap: "🗺", housing: "🏠", blog: "📝", team: "🤖",
     workReports: "📝", backup: "☁️"
   };
@@ -13779,7 +13803,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     consulting: { reason: "대리입찰 컨설팅비", kind: "현금매출" },
     capital: { reason: "출자금·전도금", kind: "전도금/투자금" },
     general: { reason: "환급·기타 입금", kind: "잡이익" },
-    reimburse: { reason: "임장·회식비 수강생 정산", kind: "잡이익" }
+    reimburse: { reason: "임장·회식비 수강생 정산", kind: "잡이익" },
+    cancel: { reason: "결제취소 환입", kind: "" }
   };
   var FUND_EXPENSE_DEFAULTS = {
     ceo_personal: { reason: "대표 개인경비", kind: "기타잡비" },
