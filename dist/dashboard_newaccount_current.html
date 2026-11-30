@@ -1811,6 +1811,19 @@
   }
   /* .main 의 overflow-x:hidden(모바일) 은 스크롤 컨테이너를 만들어 sticky 내비를 막는다 — 이 화면에서만 clip 으로 */
   .main:has(.mkt) { overflow-x: clip; }
+.ql-board{margin-bottom:18px;padding:14px 16px}
+.ql-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.ql-head h3{margin:0}
+.ql-list{display:flex;flex-wrap:wrap;gap:8px}
+.ql-chip{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:999px;background:var(--surface);overflow:hidden}
+.ql-chip a{display:inline-flex;align-items:center;gap:4px;padding:7px 12px;color:inherit;text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap}
+.ql-chip a:hover{background:color-mix(in srgb,var(--brand) 10%,transparent)}
+.ql-arrow{color:var(--brand);font-size:12px}
+.ql-del{border:0;background:transparent;color:inherit;opacity:.55;cursor:pointer;padding:0 10px 0 2px;font-size:15px;line-height:1}
+.ql-del:hover{opacity:1}
+.ql-form{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ql-form[hidden]{display:none}
+@media (max-width:480px){.ql-chip a{padding:6px 10px;font-size:12px}}
 </style>
 
 
@@ -2844,6 +2857,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   function saveState() {
     persistLocal();
     scheduleCloudAutoSave();
+    scheduleCashReceiptSheetSync();
   }
 
   function scheduleCloudAutoSave() {
@@ -6103,6 +6117,55 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return { urgentItems: urgentItems, endedUnpaid: endedUnpaid };
   }
 
+  // v111 (2026-11-30 대리님 지시 "바로가기 사이트만 모아서 게시판 제일 윗쪽에 배치, 현황판 제외"):
+  // 대시보드 안 여기저기 흩어진 바깥 링크를 홈 맨 위 한 줄로 모은다. 전국 경매 물건 현황판(EXTERNAL_TOOL_URL)은 뺀다.
+  // 대리님이 직접 더한 링크는 state.meta.quickLinks([{id,label,url}]) 에 저장(클라우드 백업에 같이 올라감).
+  function quickLinkBuiltins() {
+    var out = [
+      { label: "사업장별 자동이체", url: AUTOPAY_TOOL_URL, icon: "🔁" },
+      { label: "옆커폰 주택관리 현황", url: HOUSING_TOOL_URL, icon: "🏠" }
+    ];
+    try { out.push({ label: "현금영수증 발급현황 시트", url: "https://docs.google.com/spreadsheets/d/" + cashReceiptSheetId() + "/edit", icon: "🧾" }); } catch (e) {}
+    try { out.push({ label: "수강생 등록금액 시트", url: "https://docs.google.com/spreadsheets/d/" + eduSheetId() + "/edit", icon: "📊" }); } catch (e) {}
+    out.push({ label: "업무일지 폴더", url: DRIVE_WORKLOG_FOLDER_URL, icon: "📝" });
+    out.push({ label: "대시보드 백업 폴더", url: DRIVE_BACKUP_FOLDER_URL, icon: "📁" });
+    return out.filter(function (l) { return l.url && l.url !== EXTERNAL_TOOL_URL; });
+  }
+  function quickLinksUser() { return (state.meta && Array.isArray(state.meta.quickLinks)) ? state.meta.quickLinks : []; }
+  function quickLinksHtml() {
+    var chip = function (l, removable) {
+      return '<span class="ql-chip"><a href="' + esc(l.url) + '" target="_blank" rel="noopener" title="' + esc(l.url) + '">' + esc(l.icon || "🔗") + " " + esc(l.label) + ' <span class="ql-arrow">↗</span></a>' +
+        (removable ? '<button type="button" class="ql-del" data-ql-del="' + esc(l.id) + '" aria-label="' + esc(l.label) + ' 삭제">×</button>' : "") + "</span>";
+    };
+    var html = '<section class="card ql-board" aria-label="바로가기"><div class="ql-head"><h3>🔗 바로가기</h3>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="qlAddToggle">＋ 링크 추가</button></div><div class="ql-list">';
+    quickLinkBuiltins().forEach(function (l) { html += chip(l, false); });
+    quickLinksUser().forEach(function (l) { html += chip(l, true); });
+    html += '</div><form class="ql-form" id="qlForm" hidden><input type="text" id="qlLabel" class="inline-select" placeholder="이름 (예: 홈택스)" maxlength="30">' +
+      '<input type="text" inputmode="url" autocomplete="url" id="qlUrl" class="inline-select" placeholder="https://..." style="flex:1;min-width:180px"><button type="submit" class="btn btn-primary btn-sm">추가</button></form></section>';
+    return html;
+  }
+  function bindQuickLinks(main) {
+    var t = main.querySelector("#qlAddToggle"), f = main.querySelector("#qlForm");
+    if (t && f) t.addEventListener("click", function () { f.hidden = !f.hidden; if (!f.hidden) { var i = f.querySelector("#qlLabel"); if (i) i.focus(); } });
+    if (f) f.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var label = (f.querySelector("#qlLabel").value || "").trim(), url = (f.querySelector("#qlUrl").value || "").trim();
+      if (!url) { toast("주소를 넣어 주세요."); return; }
+      if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+      if (url === EXTERNAL_TOOL_URL) { toast("현황판은 바로가기에서 뺐습니다."); return; }
+      if (!label) label = url.replace(/^https?:\/\//i, "").split("/")[0];
+      state.meta.quickLinks = quickLinksUser().concat([{ id: uid(), label: label, url: url }]);
+      saveState(); render();
+    });
+    Array.prototype.forEach.call(main.querySelectorAll("[data-ql-del]"), function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-ql-del");
+        state.meta.quickLinks = quickLinksUser().filter(function (l) { return l.id !== id; });
+        saveState(); render();
+      });
+    });
+  }
   function renderHome() {
     var s = computeHomeStats();
     var mk = homeSelectedMonth || monthKey();
@@ -6128,6 +6191,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
     // 라이브 오피스 모드에서는 사무실이 첫 화면이어야 하므로 동기화 알림·긴급 목록보다 위에 둔다.
     // 숫자 카드 묶음은 접어 두고(지도를 안 그리면 officeMapOnPage 가 false 로 남아 애니메이션도 안 돈다).
+    html += quickLinksHtml();
     var hMode = homeMode();
     homeModeRendered = hMode;
     var officeMode = hMode === "office";
@@ -6241,6 +6305,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     html += "</div>";
 
     document.getElementById("main").innerHTML = html;
+    bindQuickLinks(document.getElementById("main"));
     Array.prototype.forEach.call(document.querySelectorAll("[data-goto]"), function (btn) {
       btn.addEventListener("click", function () {
         currentView = btn.getAttribute("data-goto");
@@ -14035,6 +14100,317 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   var CASH_RECEIPT_STATUS_LABEL = { pending: "미발행", issued: "발급완료", notNeeded: "불필요(미요청)", declined: "거부" };
   var CASH_RECEIPT_STATUS_PILL = { pending: "warn", issued: "good", notNeeded: "neutral", declined: "danger" };
   var cashReceiptFilter = "pending", cashReceiptMonth = "all", cashReceiptQuery = "";
+  // v110 (2026-11-30 대리님 지시 "현금결제 한 사람들 현금영수증 발행해야 하는 사람들 홈택스 양식에 맞게 따로 볼 수 있는 탭"):
+  // 홈택스 「현금영수증 일괄발급」 엑셀 업로드 양식(엑셀업로드양식 시트, 7행부터, 최대 1,000건) 6열 —
+  // 용도구분(0 소득공제·1 지출증빙) · 발급수단번호(숫자와 - 만, 10~19자리, 휴대폰 10·11자리) · 총거래금액 ·
+  // 공급가액 · 부가가치세 · 메모(300byte, 한글 3byte). 번호가 없으면 자진발급 010-000-1234 + 용도 0(현금 받은 날부터 5일 안).
+  // 사업자번호(10자리, 01 로 시작 안 함)는 용도 1(지출증빙)만 된다(오류코드 A03). 양식의 다른 시트는 지우면 안 되므로
+  // 여기서는 6열 TSV 를 만들어 대리님 양식 A7 칸에 붙여 넣게 한다.
+  var cashReceiptMode = "board";
+  var HOMETAX_SELF_ISSUE_NO = "010-000-1234";
+  var HOMETAX_MAX_ROWS = 1000;
+  function hometaxCutBytes(str, max) {
+    var out = "", n = 0;
+    String(str || "").split("").some(function (ch) { var c = ch.charCodeAt(0), b = c < 0x80 ? 1 : c < 0x800 ? 2 : 3; if (n + b > max) return true; n += b; out += ch; return false; });
+    return out;
+  }
+  function hometaxDaysSince(ymd) {
+    var a = parseYMD(ymd), b = parseYMD(todayStr());
+    if (!a || !b) return 0;
+    return Math.round((b - a) / 86400000);
+  }
+  function hometaxRowOf(t) {
+    var st = cashReceiptStudentOf(t);
+    var raw = cashReceiptNoOf(t, st);
+    var issues = [];
+    var selfIssue = false;
+    var no = String(raw || "").replace(/[^0-9-]/g, "");
+    if (raw && no !== String(raw).trim()) issues.push({ lv: "info", msg: "번호에서 숫자와 - 외 문자를 뺐습니다" });
+    var digits = no.replace(/-/g, "");
+    if (!digits) { no = HOMETAX_SELF_ISSUE_NO; digits = "0100001234"; selfIssue = true; }
+    var isPhone = /^01\d/.test(digits);
+    var isBiz = !selfIssue && !isPhone && digits.length === 10;
+    var use = t.cashReceiptType === "지출증빙" ? "1" : "0";
+    if (isBiz && use !== "1") { use = "1"; issues.push({ lv: "info", msg: "사업자번호라 용도 1(지출증빙)로 바꿈" }); }
+    var late = false;
+    if (selfIssue) {
+      use = "0";
+      var age = hometaxDaysSince(t.date);
+      late = age > 5;
+      issues.push({ lv: late ? "err" : "warn", msg: "번호 없음 → 자진발급 010-000-1234 · 입금 " + age + "일째" + (late ? " (기한 5일 지남)" : " (기한 5일)") });
+    } else if (digits.length < 10 || digits.length > 19) {
+      issues.push({ lv: "err", msg: "발급수단번호 자리수 오류(10~19자리) — 홈택스 검증에서 걸림" });
+    } else if (isPhone && digits.length !== 10 && digits.length !== 11) {
+      issues.push({ lv: "err", msg: "휴대전화번호 자리수 오류(10·11자리) — 홈택스 검증에서 걸림" });
+    }
+    var prev = cashReceiptPrevIssue(t, st);
+    if (prev) {
+      var pmd = formatShortDate(prev.date);
+      if (prev.type === "지출증빙" && use !== "1") issues.push({ lv: "warn", msg: "지난번(" + pmd + ")엔 지출증빙" + (eduLast4(prev.no) ? "(번호 끝 " + eduLast4(prev.no) + ")" : "") + "으로 발급 — 이번에도 사업자번호로 할지 확인" });
+      else if (eduLast4(prev.no) && eduLast4(prev.no) !== digits.slice(-4)) issues.push({ lv: "warn", msg: "지난번(" + pmd + ")엔 다른 번호(끝 " + eduLast4(prev.no) + ")로 발급 — 손님이 요청한 번호면 「발급 관리」 식별번호 칸에 적기" });
+    }
+    var amt = Number(t.deposit) || 0, sp = cashReceiptVatSplit(amt);
+    var d = parseYMD(t.date);
+    var md = d ? (d.getMonth() + 1) + "/" + d.getDate() : t.date;
+    var what = t.category === "consulting" ? (t.classLabel === "대리입찰" ? "대리입찰 컨설팅비" : "컨설팅비") : "수강료" + (st && st.level ? "(" + st.level + ")" : "");
+    var memo = hometaxCutBytes(["에듀", md, st ? st.name : eduPayerName(t), what, selfIssue ? "자진발급" : ""].filter(Boolean).join(" "), 300);
+    var bad = issues.some(function (x) { return x.lv === "err"; }) && !late;
+    return { t: t, st: st, use: use, no: no, total: amt, supply: sp.supply, vat: sp.vat, memo: memo, selfIssue: selfIssue, late: late, issues: issues, bad: bad };
+  }
+  function hometaxTsv(hrows) {
+    return hrows.map(function (r) { return [r.use, r.no, String(r.total), String(r.supply), String(r.vat), r.memo].join("\t"); }).join("\n");
+  }
+  // v111 (2026-11-30 대리님 지시 "현금영수증 발급결과도 정리해서 같이 넣어줘, 내 대시보드에서 수정하면 구글시트도 같이 수정될 수 있도록"):
+  // 구글 드라이브 안효준/옆커폰부동산에듀 폴더의 「옆커폰부동산에듀_2026_현금영수증_발급현황」 시트 「발급현황」 탭(A~O)을
+  // 대시보드 현금영수증 대상 거래로 덮어쓴다. 저장(saveState)할 때마다 내용이 바뀌었으면 5초 뒤 한 번 쓴다.
+  // 「홈택스 발급결과」·「확인 필요」 탭은 건드리지 않는다. Google Sheets 커넥터(update_values·batch_clear_values) 사용.
+  var SHEETS_SERVER = "Google Sheets";
+  var CASH_RECEIPT_SHEET_ID_DEFAULT = "19jxXk4kUjukfWf5p8ya2TvACNsDkGnR_oT_XBo4NBGA";
+  var CASH_RECEIPT_SHEET_TAB = "발급현황";
+  var cashReceiptSheetTimer = null, cashReceiptSheetBusy = false, cashReceiptSheetLast = { at: null, ok: null, msg: "" };
+  function cashReceiptSheetId() { return (state.meta && state.meta.cashReceiptSheetId) || CASH_RECEIPT_SHEET_ID_DEFAULT; }
+  function cashReceiptSheetRows() {
+    var label = { pending: "미발행", issued: "발급완료", notNeeded: "불필요(미요청)", declined: "거부" };
+    return cashReceiptRows().map(function (t) {
+      var st = cashReceiptStudentOf(t);
+      var amt = Number(t.deposit) || 0, supply = Math.round(amt / 1.1);
+      return [t.date, String(t.description || "").trim(), st ? st.name : (t.category === "consulting" ? eduPayerName(t) : ""), t.classLabel || (st ? (st.level || "") : ""), t.category === "consulting" ? "컨설팅" : "수강료",
+        amt, supply, amt - supply, label[cashReceiptStatusOf(t)] || "", t.cashReceiptDate || "", t.cashReceiptType || "", cashReceiptNoOf(t, st) || "",
+        eduPhoneOf(t, st), (t.cashReceiptApproval || "") + (t.cashReceiptIssuedNo ? " · " + t.cashReceiptIssuedNo : ""), t.cashReceiptMemo || "", t.id];
+    });
+  }
+  // v112: 수강생 등록 금액 정리 시트(안효준/옆커폰부동산에듀) — 「결제 명세」(A~O)·「수강생별」(A~J) 탭을 대시보드로 덮어쓴다.
+  // 「요약」 탭은 결제 명세를 읽는 수식이라 따로 안 써도 같이 바뀐다.
+  var EDU_SHEET_ID_DEFAULT = "1YNciqZcGLKXTBSRQYMoa-AIvWYnDSgZor3konBI5pBs";
+  var EDU_LIST_PRICES = [220000, 330000, 440000, 517500, 550000, 660000, 720000, 1035000];
+  var EDU_CARD_EXTRA = /^(BC-?\d{6,}|\d{6,}BC|우\d{6,})$/i;
+  function eduSheetId() { return (state.meta && state.meta.eduSheetId) || EDU_SHEET_ID_DEFAULT; }
+  function eduLinkIds(t) {
+    if (t.studentLinks && t.studentLinks.length) return t.studentLinks.map(function (l) { return l.studentId; });
+    return t.studentId ? [t.studentId] : [];
+  }
+  function eduPaymentRows() {
+    var label = { pending: "미발행", issued: "발급완료", notNeeded: "불필요(미요청)", declined: "거부" };
+    var txs = state.transactions.filter(function (t) { return t.date >= "2026-01-01" && Number(t.deposit) > 0 && (t.category === "tuition" || t.category === "consulting"); });
+    var out = [];
+    txs.forEach(function (t) {
+      var ids = eduLinkIds(t);
+      var recs = ids.map(function (id) { return state.students.filter(function (x) { return x.id === id; })[0] || null; });
+      var n = Math.max(1, ids.length), total = Number(t.deposit) || 0;
+      var base = Math.floor(total / n), rem = total - base * n;
+      var desc = String(t.description || "").trim();
+      var card = !!t.cardPayment || CARD_SETTLEMENT_PATTERN.test(desc) || EDU_CARD_EXTRA.test(desc);
+      var method = card ? "카드 정산" : (/^\(주\)/.test(desc) ? "법인 이체" : "계좌 이체");
+      var cr = isCashReceiptTarget(t) ? (label[cashReceiptStatusOf(t)] || "") : "";
+      for (var i = 0; i < n; i++) {
+        var st = recs[i] || null;
+        var amt = base + (i === 0 ? rem : 0);
+        var name = st ? st.name : (t.category === "consulting" ? eduPayerName(t) : "(수강생 미연결)");
+        var cls = t.classLabel || (st ? (st.level || "") : (t.category === "consulting" ? "컨설팅" : ""));
+        var price = "미확인", fee = "";
+        if (t.category === "tuition") {
+          if (!card) { if (EDU_LIST_PRICES.indexOf(amt) !== -1) price = amt; }
+          else {
+            var p = EDU_LIST_PRICES.filter(function (x) { return x >= amt && (x - amt) / x <= 0.04; })[0];
+            if (p) { price = p; fee = p - amt; }
+          }
+        }
+        out.push([t.date, t.category === "consulting" ? "컨설팅" : "수강료", name, cls, amt, price === "미확인" ? "미확인" : price.toLocaleString("ko-KR"), fee,
+          method, desc, total, n, eduPhoneOf(t, st), cr, t.date.slice(0, 7), t.id]);
+      }
+    });
+    out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[8] < b[8] ? -1 : a[8] > b[8] ? 1 : String(a[2]) < String(b[2]) ? -1 : String(a[2]) > String(b[2]) ? 1 : 0; });
+    return out;
+  }
+  function eduStudentRows(pay) {
+    var g = {}, order = [];
+    pay.forEach(function (r) {
+      if (r[1] !== "수강료") return;
+      var key = r[2] === "이름미상" ? "이름미상 (" + r[0].slice(5) + " " + r[8] + ")" : r[2];
+      if (!g[key]) { g[key] = { cls: [], phone: "", n: 0, sum: 0, list: 0, first: r[0], last: r[0], pay: [], unissued: 0 }; order.push(key); }
+      var x = g[key];
+      if (r[3] && x.cls.indexOf(r[3]) === -1) x.cls.push(r[3]);
+      if (!x.phone && r[11]) x.phone = r[11];
+      x.n++; x.sum += r[4];
+      var lp = Number(String(r[5]).replace(/,/g, "")); if (lp) x.list += lp;
+      if (r[0] < x.first) x.first = r[0]; if (r[0] > x.last) x.last = r[0];
+      if (x.pay.indexOf(r[7]) === -1) x.pay.push(r[7]);
+      if (r[12] === "미발행") x.unissued += r[4];
+    });
+    return order.map(function (k) { var x = g[k]; return [k, x.cls.join(" → "), x.phone, x.n, x.sum, x.list || "", x.first, x.last, x.pay.join("·"), x.unissued || ""]; });
+  }
+  function sheetJobs() {
+    var cr = cashReceiptSheetRows();
+    var pay = eduPaymentRows();
+    var stu = eduStudentRows(pay);
+    return [
+      { key: "cashReceiptSheetSyncedSig", id: cashReceiptSheetId(), clear: [CASH_RECEIPT_SHEET_TAB + "!A2:P2000"],
+        writes: cr.length ? [{ range: CASH_RECEIPT_SHEET_TAB + "!A2:P" + (cr.length + 1), values: cr }] : [], stamp: CASH_RECEIPT_SHEET_TAB + "!R2", count: cr.length },
+      { key: "eduSheetSyncedSig", id: eduSheetId(), clear: ["'결제 명세'!A2:O3000", "'수강생별'!A2:J1000"],
+        writes: [pay.length ? { range: "'결제 명세'!A2:O" + (pay.length + 1), values: pay } : null, stu.length ? { range: "'수강생별'!A2:J" + (stu.length + 1), values: stu } : null].filter(Boolean),
+        stamp: "'결제 명세'!Q2", count: pay.length }
+    ];
+  }
+  function scheduleCashReceiptSheetSync(force) {
+    if (!window.claude || !window.claude.mcp) return;
+    clearTimeout(cashReceiptSheetTimer);
+    cashReceiptSheetTimer = setTimeout(function () { cashReceiptSheetTimer = null; syncCashReceiptSheet(!!force); }, force ? 50 : 5000);
+  }
+  function syncCashReceiptSheet(force) {
+    if (cashReceiptSheetBusy) { scheduleCashReceiptSheetSync(force); return Promise.resolve(); }
+    var jobs;
+    try { jobs = sheetJobs(); } catch (e) { return Promise.resolve(); }
+    jobs.forEach(function (j) { j.sig = JSON.stringify(j.writes); });
+    var todo = jobs.filter(function (j) { return force || state.meta[j.key] !== j.sig; });
+    if (!todo.length) return Promise.resolve();
+    cashReceiptSheetBusy = true;
+    var mcp = window.claude.mcp;
+    var stamp = new Date();
+    var stampTxt = stamp.getFullYear() + "-" + String(stamp.getMonth() + 1).padStart(2, "0") + "-" + String(stamp.getDate()).padStart(2, "0") + " " + String(stamp.getHours()).padStart(2, "0") + ":" + String(stamp.getMinutes()).padStart(2, "0");
+    var done = [];
+    var chain = Promise.resolve();
+    todo.forEach(function (j) {
+      chain = chain.then(function () {
+        return mcp.callTool(SHEETS_SERVER, "batch_clear_values", { spreadsheetId: j.id, ranges: j.clear });
+      }).then(function () {
+        var c = Promise.resolve();
+        j.writes.forEach(function (w) { c = c.then(function () { return mcp.callTool(SHEETS_SERVER, "update_values", { spreadsheetId: j.id, range: w.range, values: w.values }); }); });
+        return c;
+      }).then(function () {
+        return mcp.callTool(SHEETS_SERVER, "update_values", { spreadsheetId: j.id, range: j.stamp, values: [["마지막 동기화: " + stampTxt + " · " + j.count + "건 (대시보드에서 자동)"]] });
+      }).then(function () { state.meta[j.key] = j.sig; done.push(j); });
+    });
+    return chain.then(function () {
+      state.meta.cashReceiptSheetSyncedAt = stamp.toISOString();
+      persistLocal();
+      cashReceiptSheetLast = { at: stampTxt, ok: true, msg: done.map(function (j) { return (j.key === "eduSheetSyncedSig" ? "수강생 시트 " : "현금영수증 시트 ") + j.count + "건"; }).join(" · ") + " 반영" };
+    }).catch(function (e) {
+      if (done.length) persistLocal();
+      var code = e && (e.code || e.name) || "";
+      cashReceiptSheetLast = { at: stampTxt, ok: false, msg: code === "permission_denied" || code === "authz_denied" ? "구글 시트 권한이 없습니다(Google Sheets 커넥터 허용 필요)" : "구글 시트 반영 실패 — " + (e && e.message ? e.message : String(e)) };
+    }).then(function () {
+      cashReceiptSheetBusy = false;
+      var el = document.getElementById("crSheetStatus");
+      if (el) { el.innerHTML = cashReceiptSheetStatusHtml(); bindCashReceiptSheetBtn(el); }
+    });
+  }
+  function cashReceiptSheetStatusHtml() {
+    var url = "https://docs.google.com/spreadsheets/d/" + cashReceiptSheetId() + "/edit";
+    var last = cashReceiptSheetLast.at ? (cashReceiptSheetLast.ok ? "✅ " + esc(cashReceiptSheetLast.at) + " · " + esc(cashReceiptSheetLast.msg) : "⚠ " + esc(cashReceiptSheetLast.msg)) :
+      (state.meta.cashReceiptSheetSyncedAt ? "✅ 마지막 반영 " + esc(formatShortDate(state.meta.cashReceiptSheetSyncedAt.slice(0, 10))) : "아직 반영 안 함");
+    var url2 = "https://docs.google.com/spreadsheets/d/" + eduSheetId() + "/edit";
+    return '구글 시트 <a href="' + esc(url) + '" target="_blank" rel="noopener">현금영수증 발급현황 ↗</a> · <a href="' + esc(url2) + '" target="_blank" rel="noopener">수강생 등록금액 정리 ↗</a> — 대시보드에서 고치면 5초 뒤 자동 반영 · ' + last +
+      ' <button type="button" class="btn btn-ghost btn-sm" id="crSheetSyncNow"' + (cashReceiptSheetBusy ? " disabled" : "") + '>🔄 지금 반영</button>';
+  }
+  function bindCashReceiptSheetBtn(main) {
+    var b = main.querySelector("#crSheetSyncNow");
+    if (b) b.addEventListener("click", function () {
+      if (!window.claude || !window.claude.mcp) { toast("이 화면에서는 구글 시트에 쓸 수 없습니다."); return; }
+      b.disabled = true; syncCashReceiptSheet(true);
+    });
+  }
+  function bindCashReceiptCommon(main) {
+    bindCashReceiptSheetBtn(main);
+    Array.prototype.forEach.call(main.querySelectorAll("[data-cr-mode]"), function (b) {
+      b.addEventListener("click", function () { cashReceiptMode = b.getAttribute("data-cr-mode"); renderCashReceipt(); });
+    });
+  }
+  function hometaxFilteredRows(all, q) {
+    return all.filter(function (t) {
+      if (cashReceiptStatusOf(t) !== "pending") return false;
+      if (cashReceiptMonth !== "all" && t.date.slice(0, 7) !== cashReceiptMonth) return false;
+      if (q) {
+        var st = cashReceiptStudentOf(t);
+        var hay = (String(t.description || "") + " " + (st ? st.name + " " + (st.level || "") : "") + " " + (t.cashReceiptNo || "") + " " + (t.cashReceiptMemo || "")).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    }).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  }
+  function hometaxPanelHtml(all, monthKeys, q, taxed) {
+    var hrows = hometaxFilteredRows(all, q).map(hometaxRowOf);
+    var total = 0, selfN = 0, badN = 0, lateN = 0;
+    hrows.forEach(function (r) { total += r.total; if (r.selfIssue) selfN++; if (r.bad) badN++; if (r.late) lateN++; });
+    var html = '<div class="card" style="margin-bottom:16px">';
+    html += '<h3>🏛 홈택스 현금영수증 일괄발급 <span class="count">미발행 ' + hrows.length + '건 · ' + esc(won(total)) + '</span></h3>';
+    html += '<ol class="ht-steps">' +
+      '<li>아래 <b>복사</b> 버튼 → 홈택스 「현금영수증 일괄발급」 엑셀의 <b>엑셀업로드양식</b> 시트 <b>A7 칸</b>에 붙여넣기 (다른 시트는 지우지 않기)</li>' +
+      '<li>홈택스에 업로드 → <b>파일검증</b> → <b>일괄발급</b></li>' +
+      '<li>발급이 끝나면 <b>✅ 이 목록 전부 발급완료로</b>를 눌러 게시판 상태를 맞추기</li>' +
+      '</ol>';
+    html += '<div class="cr-ctl">' +
+      '<select id="crMonth"><option value="all">전체 기간</option>' + monthKeys.map(function (mk) { return '<option value="' + mk + '"' + (cashReceiptMonth === mk ? " selected" : "") + '>' + esc(monthLabel(mk)) + '</option>'; }).join("") + '</select>' +
+      '<input type="search" id="crQuery" placeholder="입금자·수강생·번호 검색" value="' + esc(cashReceiptQuery) + '">' +
+      '<label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-soft)"><input type="checkbox" id="crVat"' + (taxed ? " checked" : "") + '> 부가세 10/11 분리(과세) — 끄면 면세(공급가액=총액·부가세 0)</label>' +
+      '</div>';
+    var notes = [];
+    if (selfN) notes.push("번호 없는 " + selfN + "건은 자진발급(010-000-1234 · 용도 0)으로 들어갑니다. 번호를 받으면 「발급 관리」 탭 식별번호 칸에 적으세요.");
+    if (lateN) notes.push("⚠ " + lateN + "건은 입금 후 5일이 지났습니다(자진발급 기한 5일).");
+    if (badN) notes.push("⛔ " + badN + "건은 홈택스 파일검증에서 걸릴 번호입니다 — 빨간 줄을 「발급 관리」 탭에서 고친 뒤 복사하세요.");
+    if (hrows.length > HOMETAX_MAX_ROWS) notes.push("⛔ 한 파일에 최대 1,000건입니다. 월을 골라 나눠 올리세요.");
+    if (notes.length) html += '<div class="hint" style="margin:0 0 10px;line-height:1.7">' + notes.map(esc).join("<br>") + '</div>';
+    if (!hrows.length) {
+      html += '<div class="empty-state">발행할 미발행 건이 없습니다.</div></div>';
+      return html;
+    }
+    html += '<div class="table-wrap"><table class="data-table ht-table"><thead><tr>' +
+      '<th>입금일</th><th>입금자 · 수강생</th>' +
+      '<th>용도구분</th><th>발급수단번호</th><th class="num">총거래금액(합계)</th><th class="num">공급가액</th><th class="num">부가가치세</th><th>메모</th>' +
+      '</tr></thead><tbody>';
+    hrows.forEach(function (r) {
+      var t = r.t;
+      html += '<tr data-ht-row="' + esc(t.id) + '"' + (r.bad ? ' class="ht-bad"' : "") + '>' +
+        '<td>' + esc(formatShortDate(t.date)) + '</td>' +
+        '<td>' + esc(String(t.description || "").trim()) + (r.st ? ' <span class="meta">' + esc(r.st.name) + (r.st.level ? " · " + esc(r.st.level) : "") + '</span>' : "") +
+          r.issues.map(function (x) { return '<span class="ht-iss ' + x.lv + '">' + esc(x.msg) + '</span>'; }).join("") + '</td>' +
+        '<td class="mono">' + r.use + ' <span class="meta">' + (r.use === "1" ? "지출증빙" : "소득공제") + '</span></td>' +
+        '<td class="mono">' + esc(r.no) + '</td>' +
+        '<td class="num mono">' + r.total.toLocaleString("ko-KR") + '</td>' +
+        '<td class="num mono">' + r.supply.toLocaleString("ko-KR") + '</td>' +
+        '<td class="num mono">' + r.vat.toLocaleString("ko-KR") + '</td>' +
+        '<td style="font-size:12px">' + esc(r.memo) + '</td>' +
+        '</tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '<div class="cr-ctl" style="margin-top:12px">' +
+      '<button type="button" class="btn btn-primary" id="htCopy">📋 홈택스 양식 ' + hrows.length + '줄 복사 (A7 에 붙여넣기)</button>' +
+      '<button type="button" class="btn btn-ghost" id="htAllIssued">✅ 이 목록 전부 발급완료로</button>' +
+      '<span class="hint">열 순서: 용도구분 · 발급수단번호 · 총거래금액(합계) · 공급가액 · 부가가치세 · 메모 (머리글 없이 6열)</span>' +
+      '</div>';
+    html += '<textarea class="cr-tsv" id="htTsv" readonly spellcheck="false">' + esc(hometaxTsv(hrows)) + '</textarea>';
+    html += '</div>';
+    return html;
+  }
+  function bindHometaxPanel(main, all, q) {
+    function rerender() { renderCashReceipt(); }
+    var mSel = document.getElementById("crMonth");
+    if (mSel) mSel.addEventListener("change", function () { cashReceiptMonth = mSel.value; rerender(); });
+    var qInp = document.getElementById("crQuery");
+    if (qInp) {
+      var qTimer = null;
+      qInp.addEventListener("input", function () { clearTimeout(qTimer); qTimer = setTimeout(function () { cashReceiptQuery = qInp.value; rerender(); var el = document.getElementById("crQuery"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); });
+    }
+    var vat = document.getElementById("crVat");
+    if (vat) vat.addEventListener("change", function () { state.meta.cashReceiptVat = vat.checked ? "과세" : "면세"; persistLocal(); rerender(); });
+    var hrows = hometaxFilteredRows(all, q).map(hometaxRowOf);
+    var copyBtn = document.getElementById("htCopy");
+    if (copyBtn) copyBtn.addEventListener("click", function () {
+      var bad = hrows.filter(function (r) { return r.bad; }).length;
+      copyToClipboard(hometaxTsv(hrows), "홈택스 양식 " + hrows.length + "줄 복사됨 — 엑셀업로드양식 A7 에 붙여넣기" + (bad ? " (⛔ 번호 오류 " + bad + "건 확인)" : ""));
+    });
+    var allBtn = document.getElementById("htAllIssued");
+    if (allBtn) allBtn.addEventListener("click", function () {
+      if (!hrows.length) { toast("미발행 건이 없습니다."); return; }
+      customConfirm("홈택스에서 일괄발급을 마쳤나요? 이 목록 " + hrows.length + "건을 발급완료(발급일 오늘)로 바꿉니다.", function () {
+        hrows.forEach(function (r) {
+          setCashReceiptStatus(r.t, "issued");
+          if (r.selfIssue && !r.t.cashReceiptMemo) r.t.cashReceiptMemo = "홈택스 자진발급 010-000-1234";
+          if (!r.t.cashReceiptType) r.t.cashReceiptType = r.use === "1" ? "지출증빙" : "소득공제";
+        });
+        saveState(); rerender();
+      });
+    });
+  }
   function cashReceiptStatusOf(t) {
     if (t.cashReceiptStatus) return t.cashReceiptStatus;
     return t.cashReceiptIssued ? "issued" : "pending";
@@ -14047,21 +14423,62 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return true;
   }
   function cashReceiptStudentOf(t) {
-    if (!t.studentId) return null;
-    return state.students.filter(function (s) { return s.id === t.studentId; })[0] || null;
+    var sid = t.studentId || (t.studentLinks && t.studentLinks.length ? t.studentLinks[0].studentId : null);
+    if (!sid) return null;
+    return state.students.filter(function (s) { return s.id === sid; })[0] || null;
   }
   function cashReceiptDbOf(t, st) {
     var dbId = st && st.studentDbId;
     var hit = null;
     if (dbId) hit = state.studentDb.filter(function (d) { return d.id === dbId; })[0] || null;
     if (!hit && st) hit = state.studentDb.filter(function (d) { return d.linkedStudentId === st.id; })[0] || null;
+    if (!hit) hit = eduDbByName(st ? st.name : eduPayerName(t));
     return hit;
+  }
+  // v112: 수강생 기록이 DB 와 안 이어져 있으면 이름이 같은 DB 가 딱 한 명일 때만 쓴다(동명이인은 쓰지 않음).
+  function eduDbByName(name) {
+    name = String(name || "").trim();
+    if (!name) return null;
+    var h = state.studentDb.filter(function (d) { return String(d.name || "").trim() === name; });
+    return h.length === 1 ? h[0] : null;
+  }
+  function eduPayerName(t) {
+    if (t.payerName) return t.payerName;
+    return String(t.description || "").trim().split(/\s{2,}/)[0].replace(/\(.*\)$/, "").trim();
+  }
+  // v113 (2026-11-30 대리님 "현금영수증 번호를 다른 번호로 해 달라는 사람·사업자 지출증빙으로 해 달라는 사람도 있어"):
+  // 같은 사람(수강생 이름, 없으면 입금자)이 전에 발급받은 번호(홈택스 발급번호 cashReceiptIssuedNo 또는 식별번호)·용도를 찾는다.
+  function cashReceiptPrevIssue(t, st) {
+    var me = st ? st.name : eduPayerName(t);
+    if (!me) return null;
+    var best = null;
+    state.transactions.forEach(function (x) {
+      if (x === t || !(x.date < t.date) || !isCashReceiptTarget(x)) return;
+      if (cashReceiptStatusOf(x) !== "issued") return;
+      // v114 (2026-11-30 대리님 "앞전 발행분은 금액만 맞으면 되고, 핸드폰번호 맞추는 건 지금부터"): 11/30 이후 발급분만 비교
+      if (String(x.cashReceiptDate || "") < "2026-11-30") return;
+      var xs = cashReceiptStudentOf(x);
+      var nm = xs ? xs.name : eduPayerName(x);
+      if (nm !== me) return;
+      var no = x.cashReceiptIssuedNo || x.cashReceiptNo || "";
+      if (!no && !x.cashReceiptType) return;
+      if (!best || x.date > best.date) best = { date: x.date, no: no, type: x.cashReceiptType || "" };
+    });
+    return best;
+  }
+  function eduLast4(v) { var d = String(v || "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : ""; }
+  function eduPhoneOf(t, st) {
+    var db = cashReceiptDbOf(t, st);
+    var p = db && db.phone;
+    return p && /\d{3}/.test(String(p)) ? String(p) : "";
   }
   function cashReceiptNoOf(t, st) {
     if (t.cashReceiptNo) return t.cashReceiptNo;
     var db = cashReceiptDbOf(t, st);
     var v = db && db.cashReceipt;
     if (v && v !== "O" && /\d{3}/.test(String(v))) return String(v);
+    var p = db && db.phone;
+    if (p && /\d{3}/.test(String(p))) return String(p);
     return "";
   }
   function cashReceiptVatSplit(amount) {
@@ -14118,10 +14535,32 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       '.cr-wrap .cr-table input,.cr-wrap .cr-table select{padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);font-size:12.5px}' +
       '.cr-wrap .cr-table input[type=date]{min-width:130px}.cr-wrap .cr-table input[data-cr-no]{min-width:130px}.cr-wrap .cr-table input[data-cr-memo]{min-width:140px}' +
       '.cr-wrap .cr-table tr.pending td{background:rgba(242,201,76,.12)}' +
+      '.cr-wrap .cr-modes{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;border-bottom:1px solid var(--border)}' +
+      '.cr-wrap .cr-mode{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 14px;background:transparent;color:var(--ink-soft);font-size:13.5px;font-weight:600;cursor:pointer;margin-bottom:-1px}' +
+      '.cr-wrap .cr-mode.on{border-color:var(--border);background:var(--surface);color:var(--ink)}' +
+      '.cr-wrap .cr-badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--warn,#c98a00);color:#fff;font-size:11px;line-height:18px;text-align:center;margin-left:4px}' +
+      '.cr-wrap .ht-table td.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;white-space:nowrap}' +
+      '.cr-wrap .ht-table tr.ht-bad td{background:rgba(220,60,60,.08)}' +
+      '.cr-wrap .ht-iss{display:block;font-size:11.5px;line-height:1.45}' +
+      '.cr-wrap .ht-iss.err{color:var(--danger)}.cr-wrap .ht-iss.warn{color:var(--warn)}.cr-wrap .ht-iss.info{color:var(--ink-soft)}' +
+      '.cr-wrap .ht-steps{margin:0 0 12px;padding-left:20px;font-size:13px;color:var(--ink-soft);line-height:1.7}' +
       '.cr-wrap .cr-tsv{width:100%;min-height:90px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;padding:10px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--ink);margin-top:8px}' +
       '</style>';
     html += '<div class="cr-wrap">';
     html += '<div class="page-head"><div><h1>현금영수증 게시판</h1><div class="sub">현금·계좌이체로 들어온 수강료·컨설팅비(카드사 정산 제외)의 현금영수증 발급 상태를 관리합니다. 은행 화면의 "현금영수증 발행" 체크와 같은 값이며, 발급일·식별번호·구분을 여기서 적습니다. 식별번호는 수강생 DB 의 현금영수증 번호가 있으면 미리 들어옵니다.</div></div></div>';
+    html += '<div class="cr-modes" role="tablist">' +
+      '<button type="button" role="tab" class="cr-mode' + (cashReceiptMode === "board" ? " on" : "") + '" data-cr-mode="board" aria-selected="' + (cashReceiptMode === "board") + '">📋 발급 관리 (본사 양식)</button>' +
+      '<button type="button" role="tab" class="cr-mode' + (cashReceiptMode === "hometax" ? " on" : "") + '" data-cr-mode="hometax" aria-selected="' + (cashReceiptMode === "hometax") + '">🏛 홈택스 일괄발급 양식 <span class="cr-badge">' + counts.pending + '</span></button>' +
+      '</div>';
+    html += '<div class="hint" id="crSheetStatus" style="margin:-6px 0 12px;line-height:1.8">' + cashReceiptSheetStatusHtml() + '</div>';
+    if (cashReceiptMode === "hometax") {
+      html += hometaxPanelHtml(all, monthKeys, q, taxed);
+      html += '</div>';
+      main.innerHTML = html;
+      bindCashReceiptCommon(main);
+      bindHometaxPanel(main, all, q);
+      return;
+    }
     html += '<div class="cr-tiles">';
     [["pending", "⚠ 미발행", counts.pending, won(pendingAmt)], ["issued", "✅ 발급완료", counts.issued, ""], ["notNeeded", "불필요(미요청)", counts.notNeeded, ""], ["declined", "거부", counts.declined, ""], ["all", "전체 대상", counts.all, ""]].forEach(function (x) {
       html += '<button type="button" class="cr-tile' + (cashReceiptFilter === x[0] ? " on" : "") + '" data-cr-filter="' + x[0] + '"><div class="n">' + x[2] + '건</div><div class="l">' + esc(x[1]) + (x[3] ? " · " + esc(x[3]) : "") + '</div></button>';
@@ -14150,8 +14589,11 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
           '<td><select data-cr-status="' + esc(t.id) + '">' + CASH_RECEIPT_STATUS.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === status ? " selected" : "") + '>' + p[1] + '</option>'; }).join("") + '</select></td>' +
           '<td><input type="date" data-cr-date="' + esc(t.id) + '" value="' + esc(t.cashReceiptDate || "") + '"></td>' +
           '<td><select data-cr-type="' + esc(t.id) + '"><option value="">-</option><option value="소득공제"' + (t.cashReceiptType === "소득공제" ? " selected" : "") + '>소득공제</option><option value="지출증빙"' + (t.cashReceiptType === "지출증빙" ? " selected" : "") + '>지출증빙</option></select></td>' +
-          '<td><input type="text" data-cr-no="' + esc(t.id) + '" value="' + esc(no) + '" placeholder="010-… / 사업자번호"' + (!t.cashReceiptNo && no ? ' title="수강생 DB 번호 자동"' : "") + '></td>' +
-          '<td><input type="text" data-cr-memo="' + esc(t.id) + '" value="' + esc(t.cashReceiptMemo || "") + '" placeholder="승인번호·메모"></td>' +
+          '<td><input type="text" data-cr-no="' + esc(t.id) + '" value="' + esc(no) + '" placeholder="010-… / 사업자번호"' + (!t.cashReceiptNo && no ? ' title="수강생 DB 번호 자동(현금영수증 번호 → 없으면 휴대폰)"' : "") + '>' +
+            (t.cashReceiptIssuedNo ? '<div class="meta" style="font-size:11px;color:var(--ink-soft)">홈택스 발급번호 ' + esc(t.cashReceiptIssuedNo) + '</div>' :
+              (function () { var pv = status === "pending" ? cashReceiptPrevIssue(t, st) : null; return pv && (pv.type === "지출증빙" || (eduLast4(pv.no) && eduLast4(pv.no) !== eduLast4(no))) ? '<div class="meta" style="font-size:11px;color:var(--warn)">지난 발급 ' + esc(formatShortDate(pv.date)) + ' · ' + esc(pv.type || "") + (eduLast4(pv.no) ? " 끝 " + esc(eduLast4(pv.no)) : "") + '</div>' : ""; })()) +
+          '</td>' +
+          '<td><input type="text" data-cr-memo="' + esc(t.id) + '" value="' + esc(t.cashReceiptMemo || "") + '" placeholder="승인번호·메모">' + (t.cashReceiptApproval ? '<div class="meta" style="font-size:11px;color:var(--ink-soft)">홈택스 승인 ' + esc(t.cashReceiptApproval) + '</div>' : "") + '</td>' +
           '</tr>';
       });
       html += '</tbody></table></div>';
@@ -14164,6 +14606,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     }
     html += '</div></div>';
     main.innerHTML = html;
+    bindCashReceiptCommon(main);
 
     function rerender() { renderCashReceipt(); }
     function txById(id) { return state.transactions.filter(function (t) { return t.id === id; })[0]; }
@@ -14207,6 +14650,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     });
   }
 
+  setTimeout(function () { scheduleCashReceiptSheetSync(); }, 12000);
   function render() {
     officeMapOnPage = false;
     renderNav();
